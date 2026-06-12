@@ -1,0 +1,1344 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>脊椎術後リハ 臨床シミュレーション</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", system-ui, sans-serif; }
+  .fade-in { animation: fadeIn .35s ease; }
+  @keyframes fadeIn { from { opacity:0; transform: translateY(6px);} to {opacity:1; transform:none;} }
+  .opt-btn:disabled { cursor: default; }
+</style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+<div id="app" class="max-w-3xl mx-auto px-4 py-6"></div>
+
+<script>
+/* =========================================================================
+   脊椎術後リハ 臨床シミュレーション
+   - 単一HTML / Vanilla JS
+   - 疾患×術式の動的絞り込み、4択、フェーズ1〜4、重み付けスコア、誤答復習
+   - 解説は解剖学・病態生理ベース（特定論文の引用は行わない）
+   ========================================================================= */
+
+/* ---------- マスタ定義 ---------- */
+const REGIONS = {
+  lumbar: "腰椎",
+  cervical: "頸椎"
+};
+
+const DISEASES = {
+  lumbar: [
+    { id: "LDH",  name: "腰椎椎間板ヘルニア" },
+    { id: "LSS",  name: "腰部脊柱管狭窄症" },
+    { id: "SPL",  name: "腰椎すべり症" }
+  ],
+  cervical: [
+    { id: "CSM",  name: "頸椎症性脊髄症" },
+    { id: "OPLL", name: "頸椎後縦靭帯骨化症（OPLL）" },
+    { id: "CDH",  name: "頸椎椎間板ヘルニア" }
+  ]
+};
+
+const SURGERIES = {
+  PLIF:   { name: "PLIF（後方経路腰椎椎体間固定）", region: "lumbar" },
+  TLIF:   { name: "TLIF（経椎間孔的腰椎椎体間固定）", region: "lumbar" },
+  XLIF:   { name: "XLIF（側方経路椎体間固定）", region: "lumbar" },
+  OLIF:   { name: "OLIF（前側方経路椎体間固定）", region: "lumbar" },
+  PLF:    { name: "PLF（後側方固定）", region: "lumbar" },
+  LOVE:   { name: "LOVE法（後方椎間板摘出術）", region: "lumbar" },
+  LAMI:   { name: "椎弓切除術（腰椎）", region: "lumbar" },
+  ENDO_L: { name: "内視鏡下手術（MED/PED）", region: "lumbar" },
+  LAMIPL: { name: "椎弓形成術（頸椎）", region: "cervical" },
+  ASF:    { name: "頸椎前方固定術（ASF）", region: "cervical" },
+  PCF:    { name: "頸椎後方固定術", region: "cervical" },
+  ENDO_C: { name: "頸椎内視鏡下手術", region: "cervical" }
+};
+
+/* 疾患ごとに臨床的に妥当な術式のみを提示 */
+const DISEASE_SURGERY = {
+  LDH:  ["LOVE", "ENDO_L", "LAMI", "TLIF", "PLIF"],
+  LSS:  ["LAMI", "PLF", "PLIF", "TLIF", "XLIF", "OLIF", "ENDO_L"],
+  SPL:  ["PLIF", "TLIF", "XLIF", "OLIF", "PLF"],
+  CSM:  ["LAMIPL", "PCF", "ASF", "ENDO_C"],
+  OPLL: ["LAMIPL", "PCF", "ASF"],
+  CDH:  ["ASF", "LAMIPL", "ENDO_C"]
+};
+
+const PHASES = [
+  { key: 1, label: "術前", full: "フェーズ1：術前症状からの予測" },
+  { key: 2, label: "離床期", full: "フェーズ2：術後離床期（1日目）リスク管理" },
+  { key: 3, label: "歩行・ADL期", full: "フェーズ3：術後タイムライン（2〜7日目）" },
+  { key: 4, label: "退院・術式特有", full: "フェーズ4：術式特有のトラブルシューティング" }
+];
+
+/* フェーズ別の重み（フェーズ2＝離床期リスク管理を重点） */
+const PHASE_WEIGHT = { 1: 1, 2: 2, 3: 1, 4: 1.5 };
+
+const LEVELS = ["初級", "中級", "上級"];
+
+/* =========================================================================
+   問題バンク
+   q = { phase, region, surgeries:[...]|"all", diseases:[...]|"all",
+         levels:[...], stem, opts:[4], correct, exp:[4] }
+   exp[i] = その選択肢が正/誤である理由（解剖・病態生理ベース）
+   ========================================================================= */
+const BANK = [
+
+/* ============ フェーズ1：術前予測（腰椎） ============ */
+{
+  phase:1, region:"lumbar", surgeries:"all", diseases:["LDH"], levels:["初級","中級"],
+  stem:"L4/5椎間板ヘルニア（傍正中型）の症例。術前MMTで前脛骨筋4、長母趾伸筋3、感覚は下腿外側〜足背に低下。最も障害が疑われる神経根はどれか。",
+  opts:["L3神経根","L4神経根","L5神経根","S1神経根"],
+  correct:2,
+  exp:[
+    "L3はおもに大腿前面の感覚と大腿四頭筋（膝伸展）を支配し、本症例の遠位の所見と一致しない。",
+    "L4は膝伸展・下腿内側の感覚を支配。前脛骨筋はL4も関与するが、長母趾伸筋低下と足背の感覚障害はL5をより強く示唆する。",
+    "正答。前脛骨筋・長母趾伸筋の筋力低下と下腿外側〜足背の感覚障害はL5神経根障害の典型像。L4/5傍正中型ヘルニアは走行するL5神経根を圧迫する。",
+    "S1は下腿後面・足底の感覚、足関節底屈（下腿三頭筋）とアキレス腱反射を支配し、本症例の所見と異なる。"
+  ]
+},
+{
+  phase:1, region:"lumbar", surgeries:"all", diseases:["LSS"], levels:["初級","中級","上級"],
+  stem:"腰部脊柱管狭窄症の術前評価。患者が「歩くと両下肢がしびれ、前かがみや座ると楽になる」と訴える。この病態と術後予測について最も適切なのはどれか。",
+  opts:[
+    "神経性間欠跛行であり、除圧後も歩行耐久性の改善には時間を要することを念頭に置く",
+    "血管性間欠跛行であり、術後は速やかに歩行距離が正常化する",
+    "安静時痛が主体であり、除圧で即座に消失する",
+    "馬尾症状はなく膀胱直腸障害の確認は不要である"
+  ],
+  correct:0,
+  exp:[
+    "正答。前屈で脊柱管が拡大し症状が軽減するのは神経性間欠跛行の特徴。除圧で改善が期待できるが、術前の神経障害が長期に及ぶ例では歩行耐久性の回復に時間を要する。",
+    "前屈で軽快し立位・歩行で増悪する点は神経性であり、血管性（足背動脈触知低下・肢位非依存）とは区別される。",
+    "狭窄症は体位（伸展位）で誘発される動的症状が主体で、安静時痛主体とするのは誤り。",
+    "狭窄症では馬尾型で膀胱直腸障害を呈しうるため、術前・術後ともに排尿状態の確認は必須。"
+  ]
+},
+{
+  phase:1, region:"lumbar", surgeries:["PLIF","TLIF","XLIF","OLIF","PLF"], diseases:["SPL"], levels:["中級","上級"],
+  stem:"L4変性すべり症に対する固定術予定の症例。術前に評価しておくべき項目として、術後アライメントと隣接椎間障害リスクの観点から最も重要なのはどれか。",
+  opts:[
+    "握力と上肢のMMT",
+    "腰椎前弯・骨盤パラメータ（PI-LL）と矢状面バランス",
+    "顔面神経麻痺の有無",
+    "嚥下機能評価"
+  ],
+  correct:1,
+  exp:[
+    "握力・上肢MMTは頸椎病変の評価項目であり、腰椎固定術後のアライメント予測には直結しない。",
+    "正答。骨盤形態（PI）と腰椎前弯（LL）の不均衡（PI-LL mismatch）や矢状面バランスの破綻は、術後の代償・隣接椎間障害と関連し、固定術前の重要評価項目。",
+    "顔面神経は腰椎手術と無関係。",
+    "嚥下機能は頸椎前方手術で重要となる項目で、腰椎固定術の術前必須項目ではない。"
+  ]
+},
+
+/* ============ フェーズ1：術前予測（頸椎） ============ */
+{
+  phase:1, region:"cervical", surgeries:"all", diseases:["CSM","OPLL"], levels:["初級","中級"],
+  stem:"頸椎症性脊髄症の術前評価で、脊髄症（ミエロパチー）を示唆する所見として最も適切なのはどれか。",
+  opts:[
+    "手内筋の巧緻運動障害・10秒テスト低下、腱反射亢進、Hoffmann徴候陽性",
+    "腱反射の消失と筋萎縮のみ",
+    "片側の坐骨神経痛",
+    "顔面の感覚障害"
+  ],
+  correct:0,
+  exp:[
+    "正答。脊髄（上位運動ニューロン）障害では巧緻運動障害（ボタンかけ困難）、myelopathy hand、腱反射亢進、Hoffmann・Babinski陽性などの錐体路徴候を呈する。",
+    "腱反射消失・筋萎縮のみは下位運動ニューロン／神経根障害（ラディキュロパチー）寄りの所見で、脊髄症の中核所見ではない。",
+    "片側坐骨神経痛は腰仙部神経根症状であり頸髄症ではない。",
+    "顔面感覚は三叉神経支配で頸髄レベルの病変では通常障害されない。"
+  ]
+},
+{
+  phase:1, region:"cervical", surgeries:"all", diseases:["CSM","OPLL","CDH"], levels:["中級","上級"],
+  stem:"重度の頸髄症で術前から下肢痙性と歩行障害が強い症例。術後リハを計画するうえで適切な見通しはどれか。",
+  opts:[
+    "除圧すれば痙性は当日中に消失するため、痙性への対応は不要",
+    "術後早期は脊髄機能の改善が緩徐なことがあり、痙性・バランス障害を考慮した転倒予防と段階的歩行練習が必要",
+    "術後は安静が最優先で、退院まで歩行練習は行わない",
+    "感覚障害は改善しないため評価しない"
+  ],
+  correct:1,
+  exp:[
+    "錐体路障害による痙性は除圧後も残存・緩徐改善のことが多く、当日消失は非現実的。",
+    "正答。長期間の脊髄圧迫後は機能回復に時間がかかり、痙性・深部感覚障害によるバランス低下が残るため、転倒予防を前提に段階的に歩行・ADLを拡大する。",
+    "全身状態が許せば早期離床・歩行が原則で、退院まで歩かせないのは廃用を招き不適切。",
+    "感覚（特に深部感覚）はバランスと直結するため、経時的評価は必須。"
+  ]
+},
+
+/* ============ フェーズ2：離床期リスク管理（最重要・腰椎/共通） ============ */
+{
+  phase:2, region:"lumbar", surgeries:"all", diseases:"all", levels:["初級","中級","上級"],
+  stem:"腰椎術後1日目、初回離床。臥位で血圧128/80・脈拍72。端座位にした直後に「頭がふわっとする、目の前が暗い」と訴え、血圧は92/60に低下した。最も適切な対応はどれか。",
+  opts:[
+    "そのまま立位・歩行へ進め、慣れさせる",
+    "いったん臥位に戻して下肢挙上し、バイタルと症状の回復を確認してから段階的に再開する",
+    "症状を無視してトイレまで歩行介助する",
+    "ただちに主治医へ報告し離床は本日中止と断定する"
+  ],
+  correct:1,
+  exp:[
+    "起立性低血圧の状態で立位・歩行を強行すると失神・転倒のリスクが高く危険。",
+    "正答。臥床・術後の自律神経反応低下による起立性低血圧の典型。臥位＋下肢挙上で還流を回復させ、ヘッドアップ→端座位→立位と段階的に再評価しながら進めるのが安全。",
+    "脳灌流低下の症状を無視した歩行は失神・転倒に直結し不適切。",
+    "起立性低血圧は体位調整で多くが回復するため、初回の一過性低下で即「本日中止」と断定するのは過剰。回復を確認し段階的再開を試みるのが妥当（遷延・増悪時は報告）。"
+  ]
+},
+{
+  phase:2, region:"lumbar", surgeries:["PLIF","TLIF","XLIF","OLIF","PLF","LAMI"], diseases:"all", levels:["中級","上級"],
+  stem:"腰椎固定術後1日目。創部ドレーンの排液が前日より明らかに増加し、性状が薄く透明・淡血性で、患者は座位・立位で増強する頭痛を訴える。最も疑うべき病態はどれか。",
+  opts:[
+    "正常な術後排液であり問題ない",
+    "硬膜損傷による髄液漏（起立性頭痛を伴う）",
+    "深部静脈血栓症",
+    "創部感染（早期）"
+  ],
+  correct:1,
+  exp:[
+    "急な排液増加＋希釈された透明〜淡血性の性状＋体位依存性頭痛は正常経過とは言えない。",
+    "正答。硬膜損傷による髄液漏では排液がサラサラと透明〜淡血性に変化し量が増える。髄液圧低下により起立性（立位・座位で増悪、臥位で軽快）頭痛を生じる。臥床安静を基本に医師へ報告。",
+    "DVTは下肢腫脹・疼痛・Homans徴候などが主で、起立性頭痛や排液性状変化とは結びつかない。",
+    "早期感染は発赤・熱感・混濁排液・発熱を伴いやすく、透明希釈性の排液＋起立性頭痛の組合せとは異なる。"
+  ]
+},
+{
+  phase:2, region:"lumbar", surgeries:"all", diseases:"all", levels:["中級","上級"],
+  stem:"腰椎術後1日目の離床前評価。術後に新たに足関節背屈MMTが術前4から2へ低下し、安静時の下肢痛が増強している。最も適切な判断はどれか。",
+  opts:[
+    "麻酔の残存と考え、そのまま歩行練習を開始する",
+    "術後神経症状の悪化（術後血腫による麻痺進行など）を疑い、離床を保留して直ちに医師へ報告する",
+    "リハの効果と捉え負荷を増やす",
+    "鎮痛薬で様子を見て翌日まで報告しない"
+  ],
+  correct:1,
+  exp:[
+    "区域麻酔の残存なら時間で回復し、かつ通常は感覚・運動が左右広範に一過性低下する。術前より明らかな新規の運動低下＋疼痛増強を麻酔残存と片付けるのは危険。",
+    "正答。術後に進行する麻痺＋疼痛増強は硬膜外血腫などによる神経圧迫の可能性があり、緊急対応（画像・再手術）を要しうる。離床を中止し速やかに医師へ報告するのが最優先。",
+    "麻痺の進行は合併症のサインでありリハ効果ではない。負荷増加は禁忌。",
+    "進行性麻痺は時間との勝負であり、報告を翌日まで遅らせるのは重大な過失となりうる。"
+  ]
+},
+{
+  phase:2, region:"lumbar", surgeries:"all", diseases:"all", levels:["初級","中級"],
+  stem:"腰椎術後の起き上がり動作指導。脊椎への剪断・回旋ストレスを避けるために最も適切な方法はどれか。",
+  opts:[
+    "仰臥位から体幹を回旋させながら一気に起き上がる",
+    "丸太を転がすように体幹と骨盤を一体で側臥位にし（log roll）、上肢で支えて体幹をひねらず起き上がる",
+    "両下肢を伸ばしたまま腹筋で上体を起こす",
+    "うつ伏せから反って起き上がる"
+  ],
+  correct:1,
+  exp:[
+    "体幹回旋を伴う起き上がりは固定・除圧部位に剪断・回旋ストレスをかけ、創部痛やインプラント・骨への負担となるため避ける。",
+    "正答。log roll（体幹と骨盤を一体で回旋させず側臥位へ）→ 下肢をベッド外へ降ろしつつ上肢で押して起き上がる方法は、腰椎の回旋・前屈を最小化でき術後早期の標準的指導。",
+    "下肢伸展位での腹筋起き上がりは腰椎前屈・剪断力を強め不適切。",
+    "うつ伏せからの伸展起き上がりは創部・後方要素に負担をかけ、現実的でもなく不適切。"
+  ]
+},
+{
+  phase:2, region:"lumbar", surgeries:["PLIF","TLIF","XLIF","OLIF","PLF","LAMI","LOVE"], diseases:"all", levels:["初級","中級"],
+  stem:"腰椎術後の軟性コルセット装着指導で適切なのはどれか。",
+  opts:[
+    "臥位で巻いてから起き上がり、上縁を肋骨下縁・下縁を骨盤にかけて骨盤〜下位胸郭を支持する位置で装着する",
+    "立位で前屈しながら締める",
+    "皮膚保護のため寝衣の上から緩く当てるだけにする",
+    "創部圧迫を避けるため骨盤より下のみに巻く"
+  ],
+  correct:0,
+  exp:[
+    "正答。臥位（脊柱中間位）で装着してから起き上がると体幹を屈曲させずに済む。コルセットは下位胸郭〜骨盤を覆い体幹の動きを制限する位置が基本。装着後はズレ・圧迫・皮膚を確認する。",
+    "前屈位で締めると屈曲位で固定され、立位伸展時に支持性が得られず不適切。",
+    "緩く当てるだけでは体幹支持・運動制限の目的を果たさない。",
+    "骨盤より下のみでは腰椎を支持できず、装具の意味をなさない。"
+  ]
+},
+
+/* ============ フェーズ2：離床期リスク管理（頸椎） ============ */
+{
+  phase:2, region:"cervical", surgeries:["ASF"], diseases:"all", levels:["中級","上級"],
+  stem:"頸椎前方固定術（ASF）後1日目。患者が頸部前面の腫脹感と「息がしづらい」を訴え、嗄声と吸気時の喘鳴が出現してきた。最も優先すべき対応はどれか。",
+  opts:[
+    "離床を進めて深呼吸を促す",
+    "頸部血腫による気道狭窄・閉塞を最優先に疑い、離床を中止し直ちに医師へ緊急報告する",
+    "嚥下訓練を開始する",
+    "頸椎カラーをきつく締め直す"
+  ],
+  correct:1,
+  exp:[
+    "気道狭窄が疑われる状況で離床・深呼吸を優先するのは危険で、対応が後手に回る。",
+    "正答。前方アプローチ後早期の頸部前面腫脹＋呼吸困難＋喘鳴・嗄声は、頸部（後咽頭・創部）血腫による気道閉塞のサインで致死的になりうる。最優先で離床中止・緊急報告（必要に応じ気道確保・血腫除去）。",
+    "気道緊急が疑われる場面で嚥下訓練を開始するのは優先順位を誤っている。",
+    "カラーを締めると静脈還流・気道をさらに圧迫しうる。締め直しは病態を悪化させる可能性がある。"
+  ]
+},
+{
+  phase:2, region:"cervical", surgeries:["ASF"], diseases:"all", levels:["中級","上級"],
+  stem:"頸椎前方固定術後、飲水時にむせ込みは目立たないが、食事中に湿性嗄声（ガラガラ声）と微熱が出てきた。最も注意すべき病態はどれか。",
+  opts:[
+    "正常な術後反応で経過観察のみでよい",
+    "不顕性誤嚥のリスク。むせのない誤嚥でも誤嚥性肺炎を起こしうるため、嚥下評価と食形態・姿勢の調整が必要",
+    "反回神経麻痺はないと断定できる",
+    "ただちに経口摂取を生涯禁止する"
+  ],
+  correct:1,
+  exp:[
+    "湿性嗄声＋微熱は誤嚥・咽頭貯留を示唆する所見で、単なる正常反応とは言えない。",
+    "正答。前方アプローチでは咽喉頭の浮腫・反回神経や上喉頭神経への影響で嚥下障害が生じうる。むせのない不顕性誤嚥は誤嚥性肺炎の原因となるため、嚥下評価・適切な食形態とギャッジアップ姿勢・一口量調整が必要。",
+    "嗄声は反回神経麻痺の可能性も含み、麻痺がないと断定はできない。",
+    "多くは一過性で改善する。生涯禁止は過剰で、評価に基づく段階的調整が原則。"
+  ]
+},
+{
+  phase:2, region:"cervical", surgeries:"all", diseases:"all", levels:["初級","中級"],
+  stem:"頸椎術後の頸椎カラー装着と離床の動作指導で適切なのはどれか。",
+  opts:[
+    "頸部を自由に回旋・前屈させて起き上がるよう促す",
+    "カラーで頸椎を中間位に保持し、頸部をひねらず体幹と一体で（log rollに準じ）起き上がるよう指導する",
+    "カラーは食事や会話の妨げになるので離床時は外す",
+    "枕を高くして頸部を屈曲位に保つ"
+  ],
+  correct:1,
+  exp:[
+    "頸部の自由な回旋・前屈は固定部・脊髄・創部に負担をかけ、めまいや血圧変動時の転倒リスクも高める。",
+    "正答。カラーで中間位を保持し、頸部を独立して動かさず体幹と一体で起き上がる。離床時は起立性低血圧にも留意し段階的に進める。",
+    "指示された装着期間中は離床時こそ保持が必要で、自己判断で外すのは不適切。",
+    "屈曲位の保持は前方固定部や脊髄に不利で、中間位保持が原則。"
+  ]
+},
+{
+  phase:2, region:"cervical", surgeries:"all", diseases:"all", levels:["上級"],
+  stem:"頸椎術後1日目、離床時に新たに上肢の脱力としびれの増悪、両下肢の脱力感を訴える。最も適切な初期対応はどれか。",
+  opts:[
+    "頸髄症状の術後悪化（血腫・浮腫など）を疑い、離床を中止して四肢の神経学的所見を確認し直ちに医師へ報告する",
+    "リハ効果と判断し負荷を上げる",
+    "経過観察として翌日まで報告を控える",
+    "頸椎を大きく可動させて症状を確認する"
+  ],
+  correct:0,
+  exp:[
+    "正答。術後に進行する四肢の麻痺・しびれは脊髄圧迫（術後血腫・浮腫）の可能性があり緊急性が高い。離床中止・神経学的再評価・即時報告が最優先。",
+    "進行する麻痺は合併症のサインであり、負荷増加は禁忌。",
+    "脊髄障害の進行は時間との勝負で、報告の遅延は重大な転帰につながりうる。",
+    "症状確認のための大きな頸椎可動は脊髄をさらに障害する危険があり禁忌。"
+  ]
+},
+
+/* ============ フェーズ3：タイムライン（腰椎） ============ */
+{
+  phase:3, region:"lumbar", surgeries:"all", diseases:"all", levels:["初級","中級"],
+  stem:"腰椎術後2〜3日目、歩行開始期。歩行時のアライメント・支持性評価として最も適切な着眼点はどれか。",
+  opts:[
+    "歩行速度の最大化のみを評価する",
+    "体幹の前傾・側方動揺、立脚期の膝折れや下肢支持性、疼痛回避による逃避歩行の有無を確認する",
+    "上肢の振りの大きさのみ評価する",
+    "歩行は危険なので評価せず臥床を継続する"
+  ],
+  correct:1,
+  exp:[
+    "速度のみの評価では代償や危険な動揺を見落とす。",
+    "正答。術後早期は疼痛回避・筋力低下・起立性変動により体幹動揺や膝折れ、逃避歩行が出やすい。アライメントと支持性、安全性（ふらつき）を評価し介助量を決める。",
+    "上肢の振りのみでは下肢の支持性・転倒リスクを評価できない。",
+    "全身状態が許せば歩行評価は離床期の重要課題で、臥床継続は廃用を招く。"
+  ]
+},
+{
+  phase:3, region:"lumbar", surgeries:"all", diseases:"all", levels:["中級"],
+  stem:"腰椎術後4〜6日目、ADL拡大期。「床の物を拾う」動作指導として、術後の腰椎屈曲・回旋ストレスを避ける方法はどれか。",
+  opts:[
+    "膝を伸ばしたまま体幹を前屈して拾う",
+    "片脚を後方に引きながら股関節・膝を曲げてしゃがみ、腰椎中間位を保って拾う（hip hinge / ゴルファー肘式）",
+    "体幹をひねって横から手を伸ばす",
+    "反動をつけて素早く前屈する"
+  ],
+  correct:1,
+  exp:[
+    "膝伸展位の体幹前屈は腰椎屈曲を最大化し、椎間・固定部にストレスをかけるため不適切。",
+    "正答。股関節・膝を使ってしゃがむ（hip hinge）か片脚後方挙上で骨盤から動かし、腰椎を中間位に保つことで屈曲・剪断ストレスを最小化できる。",
+    "体幹回旋は固定・除圧部位に回旋ストレスをかけ避けるべき。",
+    "反動的前屈は制御不能な屈曲負荷を生み危険。"
+  ]
+},
+{
+  phase:3, region:"lumbar", surgeries:"all", diseases:"all", levels:["中級","上級"],
+  stem:"腰椎術後7日目、退院・評価期。自宅自主トレ・退院指導として最も適切なのはどれか。",
+  opts:[
+    "重量物挙上や長時間の前屈作業を退院直後から再開してよいと伝える",
+    "疼痛と疲労の範囲内で歩行を中心に活動量を漸増し、屈曲・回旋・重量物制限と動作（起き上がり・物拾い）の代償法を再確認、増悪サイン（下肢麻痺進行・発熱・創異常）受診基準を指導する",
+    "痛みがあっても我慢して可動域を最大限広げるよう指導する",
+    "自主トレは不要で安静のみを指示する"
+  ],
+  correct:1,
+  exp:[
+    "骨癒合・組織治癒前の重量物・長時間前屈は固定部やインプラントに過負荷で、再発・偽関節リスクを高める。",
+    "正答。歩行中心の漸増、禁忌肢位・動作代償の再確認、レッドフラッグ（麻痺進行・発熱・創部異常・排尿障害）での受診基準提示が、安全な在宅移行の標準。",
+    "疼痛を我慢した過度なROM拡大は組織・神経への負担となり不適切。",
+    "適度な活動は回復に必要で、安静のみは廃用・血栓リスクを高める。"
+  ]
+},
+
+/* ============ フェーズ3：タイムライン（頸椎） ============ */
+{
+  phase:3, region:"cervical", surgeries:"all", diseases:"all", levels:["初級","中級"],
+  stem:"頸椎術後の歩行開始期。脊髄症由来の所見を踏まえた歩行評価・指導で適切なのはどれか。",
+  opts:[
+    "深部感覚障害・痙性によるバランス低下を考慮し、ワイドベース傾向や閉眼時の動揺を評価して転倒予防環境を整える",
+    "頸部を大きく回旋させながら歩く練習をする",
+    "上肢巧緻性は歩行に無関係なので評価しない",
+    "速く歩けるほど良いので速度のみ追求する"
+  ],
+  correct:0,
+  exp:[
+    "正答。頸髄症では深部感覚障害と下肢痙性で動的バランスが低下しやすい。動揺・歩隔・閉眼時の不安定性を評価し、手すり・履物・段差など環境調整と見守りで転倒を予防する。",
+    "頸部の大きな回旋は固定・除圧部や脊髄に負担をかけ、めまい誘発の点でも不適切。",
+    "巧緻性低下は転倒時の防御反応や手すり把持に関与し、ADL・安全性評価に重要。",
+    "痙性・バランス障害下での速度追求は転倒リスクを高め不適切。"
+  ]
+},
+{
+  phase:3, region:"cervical", surgeries:"all", diseases:"all", levels:["中級","上級"],
+  stem:"頸椎術後の退院・評価期。自宅復帰に向けた指導として最も適切なのはどれか。",
+  opts:[
+    "頸部の急激な後屈・回旋や重量物の頭上挙上を当面避け、ADLでの代償法と装具着用期間、しびれ・脱力の進行や発熱時の受診基準を指導する",
+    "可動域回復のため早期から頸部を最大可動させるよう指導する",
+    "自宅では一切動かず安静のみとする",
+    "症状が残っても受診基準は説明しない"
+  ],
+  correct:0,
+  exp:[
+    "正答。頸部の急な後屈・回旋や頭上重量物は固定部・脊髄に負担。装具期間の順守、ADL代償法、神経症状の進行や発熱・創異常での受診基準を伝えるのが安全な在宅移行。",
+    "早期の最大可動は固定部・脊髄に不利で、段階的拡大が原則。",
+    "完全安静は廃用・血栓リスクを高め、適度な活動が必要。",
+    "受診基準（レッドフラッグ）の説明は安全管理上必須。"
+  ]
+},
+
+/* ============ フェーズ4：術式特有のトラブルシューティング ============ */
+
+/* OLIF / XLIF：大腰筋侵襲 */
+{
+  phase:4, region:"lumbar", surgeries:["OLIF","XLIF"], diseases:"all", levels:["初級","中級","上級"],
+  stem:"側方経路椎体間固定（XLIF/OLIF）後、患側の大腿前面のしびれ・痛みと股関節屈曲筋力低下（psoas sign）を認める。原因と評価として最も適切なのはどれか。",
+  opts:[
+    "後方アプローチによる多裂筋損傷が原因である",
+    "経路上の大腰筋（psoas）侵襲と腰神経叢（特に大腿神経・腰神経叢枝）への影響が原因。股関節屈曲MMT・大腿前面の感覚・大腿四頭筋を評価し、過度な負荷を避けつつ筋機能を促す",
+    "アキレス腱反射低下が主症状である",
+    "嚥下障害が中心的問題である"
+  ],
+  correct:1,
+  exp:[
+    "側方アプローチであり後方多裂筋は主たる侵襲部位ではない。",
+    "正答。側方アプローチでは大腰筋を経由・牽引するため、術後に大腿前面の異常感覚（腰神経叢・大腿神経）と股関節屈曲筋力低下（psoas sign）が生じうる。屈曲筋力・大腿前面感覚・膝伸展を評価し、多くは一過性のため過負荷を避け段階的に促通する。",
+    "アキレス腱反射（S1）は側方経路特有の症状ではない。",
+    "嚥下障害は頸椎前方手術の合併症で、腰椎側方経路とは無関係。"
+  ]
+},
+{
+  phase:4, region:"lumbar", surgeries:["OLIF"], diseases:"all", levels:["上級"],
+  stem:"OLIF（前側方経路）に特有の血管・交感神経系の解剖学的リスクとして注意すべきなのはどれか。",
+  opts:[
+    "大血管（大動脈・腸腰静脈など）損傷や交感神経幹への影響に伴う下肢の温感・色調変化",
+    "反回神経麻痺による嗄声",
+    "C5麻痺による三角筋麻痺",
+    "アキレス腱断裂"
+  ],
+  correct:0,
+  exp:[
+    "正答。OLIFは大血管前外側を経由するため血管損傷リスクがあり、交感神経幹への影響で患側下肢の相対的温感・皮膚色調変化が生じうる。出血・血管系所見への留意が必要。",
+    "反回神経麻痺は頸椎前方手術の合併症。",
+    "C5麻痺は頸椎後方除圧（椎弓形成術など）に関連する合併症。",
+    "アキレス腱断裂は本術式と無関係。"
+  ]
+},
+
+/* 頸椎前方固定術 ASF */
+{
+  phase:4, region:"cervical", surgeries:["ASF"], diseases:"all", levels:["初級","中級","上級"],
+  stem:"頸椎前方固定術（ASF）に特有の術後早期リスクの組合せとして最も適切なのはどれか。",
+  opts:[
+    "C5麻痺と腰部痛",
+    "嚥下障害（不顕性誤嚥）・嗄声（反回神経）と頸部血腫による気道閉塞",
+    "起立性頭痛と髄液漏のみ",
+    "大腿前面のしびれと股関節屈曲筋力低下"
+  ],
+  correct:1,
+  exp:[
+    "C5麻痺は主に後方除圧に関連し、前方アプローチ特有の代表的早期合併症ではない。",
+    "正答。前方アプローチでは咽喉頭・食道や反回神経の牽引による嚥下障害・嗄声、後咽頭/創部血腫による気道閉塞が特有の早期リスク。呼吸・嚥下・発声の観察が重要。",
+    "髄液漏は起こりうるが前方固定術『特有』の代表的早期リスクの組合せとしては不十分。",
+    "大腿前面症状は側方経路腰椎手術（XLIF/OLIF）の所見。"
+  ]
+},
+
+/* 椎弓形成術：C5麻痺 */
+{
+  phase:4, region:"cervical", surgeries:["LAMIPL"], diseases:"all", levels:["初級","中級","上級"],
+  stem:"頸椎椎弓形成術後、数日〜1週前後で「腕が上がらない」を訴え、三角筋・上腕二頭筋の筋力低下を認めるが感覚障害や下肢症状の悪化は乏しい。最も考えられるのはどれか。",
+  opts:[
+    "C5麻痺",
+    "気道閉塞",
+    "髄液漏",
+    "起立性低血圧"
+  ],
+  correct:0,
+  exp:[
+    "正答。椎弓形成術など後方除圧後に術後数日〜1週前後で生じうるC5麻痺の典型像。三角筋（肩外転）・上腕二頭筋（肘屈曲）の筋力低下で肩が上がらなくなる。早期発見のため肩外転・肘屈曲MMTの経時評価が重要で、多くは保存的に回復する。",
+    "気道閉塞は前方アプローチ早期のリスクで、本症状（肩外転低下）とは異なる。",
+    "髄液漏は起立性頭痛・排液性状変化が主で、選択的な肩外転筋力低下は説明できない。",
+    "起立性低血圧は体位性のめまい・血圧低下で、上肢の筋力低下とは無関係。"
+  ]
+},
+{
+  phase:4, region:"cervical", surgeries:["LAMIPL","PCF"], diseases:"all", levels:["中級","上級"],
+  stem:"後方除圧後に出現したC5麻痺へのリハ対応として適切なのはどれか。",
+  opts:[
+    "肩関節の不動を避けつつ疼痛・脱臼に注意して他動・自動介助で可動域を維持し、三角筋・上腕二頭筋の促通と代償動作・ADL指導を行う",
+    "完全に固定し一切動かさない",
+    "発症直後から最大抵抗運動を強制する",
+    "上肢症状なので歩行・下肢のリハは中止する"
+  ],
+  correct:0,
+  exp:[
+    "正答。多くは経過とともに回復するため、肩の拘縮・亜脱臼予防の可動域維持と段階的な筋促通、ADL代償（更衣・整容）指導が中心となる。",
+    "完全固定は肩関節拘縮・廃用を招き不適切。",
+    "麻痺筋への発症直後の最大抵抗は過負荷で適切でない。段階的に進める。",
+    "C5麻痺があっても全身・下肢のリハ継続は必要で、中止は不適切。"
+  ]
+},
+
+/* 内視鏡下手術（腰椎/頸椎共通テーマ） */
+{
+  phase:4, region:"lumbar", surgeries:["ENDO_L"], diseases:"all", levels:["初級","中級"],
+  stem:"腰椎内視鏡下手術（MED/PED）後の患者指導で、低侵襲ゆえに陥りやすい問題への対応として適切なのはどれか。",
+  opts:[
+    "創が小さく痛みが軽いほど早く重労働・スポーツに復帰してよいと伝える",
+    "創は小さくても椎間板・神経周囲の修復過程は進行中であり、自覚的な軽さによる早期の過負荷・過信を避け、段階的な活動拡大と禁忌動作を指導する",
+    "低侵襲なので動作指導は一切不要",
+    "再発防止には終日臥床が最善"
+  ],
+  correct:1,
+  exp:[
+    "創の小ささ＝組織修復の完了ではない。痛みが軽いほど早く重労働可、という指導は再発・遺残症状の原因となる。",
+    "正答。低侵襲手術は疼痛が軽く回復感が早いため過信・過負荷に陥りやすい。内部の修復は進行中であることを説明し、段階的活動拡大と屈曲・回旋・重量物の注意を指導する。",
+    "低侵襲でも動作指導（特に過信の抑制）はむしろ重要。",
+    "終日臥床は廃用・血栓リスクを高め、再発防止策としても不適切。"
+  ]
+},
+{
+  phase:4, region:["lumbar","cervical"], surgeries:["ENDO_L","ENDO_C"], diseases:"all", levels:["中級","上級"],
+  stem:"内視鏡下手術後、硬膜損傷に伴う髄液漏が疑われる症例。特徴的な所見と初期対応として最も適切なのはどれか。",
+  opts:[
+    "立位・座位で増悪し臥位で軽快する起立性頭痛、創部からの透明な漏出・ドレーン排液の希釈化。臥床安静を基本に医師へ報告する",
+    "肩外転筋力の低下のみが特徴で安静は不要",
+    "発赤・熱感を伴う混濁排液が特徴で抗菌薬のみで対応する",
+    "症状はなく経過観察のみでよい"
+  ],
+  correct:0,
+  exp:[
+    "正答。髄液漏では髄液圧低下による起立性頭痛（立位・座位で増悪、臥位で軽快）と透明〜淡血性の漏出・排液希釈化が特徴。臥床安静を基本に医師へ報告し、離床は指示に従い慎重に進める。",
+    "肩外転筋力低下はC5麻痺の所見で、髄液漏の特徴ではない。安静の要否判断も誤り。",
+    "混濁排液・発赤・熱感は感染の所見で、髄液漏（透明・起立性頭痛）とは異なる。",
+    "起立性頭痛・漏出を伴う髄液漏を無症状・経過観察のみとするのは誤り。"
+  ]
+},
+{
+  phase:4, region:"cervical", surgeries:["ENDO_C"], diseases:"all", levels:["中級"],
+  stem:"頸椎内視鏡下手術後の離床・活動指導で適切なのはどれか。",
+  opts:[
+    "低侵襲のため当日から頸部を自由に大きく動かしてよい",
+    "創は小さくても神経・硬膜周囲の修復は進行中。起立性頭痛（髄液漏）や神経症状の変化に留意し、頸部の急な可動を避けて段階的に活動を拡大する",
+    "頸椎カラーや指導は不要で重量物もすぐ許可する",
+    "症状の有無に関わらず受診基準は説明しない"
+  ],
+  correct:1,
+  exp:[
+    "低侵襲でも当日からの自由な頸部大可動は固定・除圧部や硬膜に負担で不適切。",
+    "正答。内視鏡下でも内部修復は進行中で、髄液漏（起立性頭痛）や神経症状変化への留意と段階的拡大、頸部の急な可動の回避が安全。",
+    "指示された装具・動作指導は必要で、重量物の即時許可は不適切。",
+    "受診基準（神経症状進行・頭痛・創異常）の説明は安全管理上必須。"
+  ]
+},
+
+/* PLIF / TLIF 特有 */
+{
+  phase:4, region:"lumbar", surgeries:["PLIF","TLIF"], diseases:"all", levels:["中級","上級"],
+  stem:"PLIF/TLIF（後方経路椎体間固定）後に特有の留意点として最も適切なのはどれか。",
+  opts:[
+    "後方からのケージ設置・神経根牽引に伴う術後の神経根症状（しびれ・疼痛）や、多裂筋など後方傍脊柱筋への侵襲を踏まえた評価・体幹安定化アプローチ",
+    "反回神経麻痺による嗄声",
+    "大腿前面のしびれと股関節屈曲筋力低下（psoas sign）",
+    "気道閉塞のリスク"
+  ],
+  correct:0,
+  exp:[
+    "正答。後方経路では椎間板腔へのケージ設置時に神経根を牽引するため術後に一過性の神経根症状が生じうる。また多裂筋など後方筋への侵襲があり、神経症状評価と体幹（深部筋）安定化を意識する。",
+    "嗄声（反回神経）は頸椎前方手術の合併症。",
+    "psoas sign・大腿前面症状は側方経路（XLIF/OLIF）に特有。",
+    "気道閉塞は頸椎前方手術のリスクで後方腰椎手術とは無関係。"
+  ]
+},
+
+/* PLF 特有 */
+{
+  phase:4, region:"lumbar", surgeries:["PLF"], diseases:"all", levels:["中級"],
+  stem:"PLF（後側方固定）に関する理解として最も適切なのはどれか。",
+  opts:[
+    "横突起間・後外側に骨移植して固定するため骨癒合に時間を要し、癒合期の過度な屈曲・回旋・重量物を避けた段階的負荷管理と装具管理が重要",
+    "椎体間にケージを挿入しないため、術後即日から制限なく重量物を扱える",
+    "前方アプローチのため嚥下障害に注意する",
+    "側方アプローチのためpsoas signに注意する"
+  ],
+  correct:0,
+  exp:[
+    "正答。PLFは後外側（横突起間）に骨移植し癒合を図る術式で、骨癒合まで時間を要するため、癒合期は屈曲・回旋・重量物制限と装具による保護・段階的負荷が重要。",
+    "固定術である以上、骨癒合前の無制限な重量物は偽関節・インプラント不全のリスクで誤り。",
+    "PLFは後方であり前方アプローチの嚥下障害は無関係。",
+    "PLFは後方であり側方経路特有のpsoas signは該当しない。"
+  ]
+},
+
+/* LOVE法 特有 */
+{
+  phase:4, region:"lumbar", surgeries:["LOVE"], diseases:["LDH"], levels:["初級","中級"],
+  stem:"LOVE法（後方椎間板摘出術）後の患者指導・リスク管理として最も適切なのはどれか。",
+  opts:[
+    "椎間板再発（再ヘルニア）予防のため、屈曲・回旋・重量物挙上を避ける動作指導と、神経根症状の改善/再増悪のモニタリングを行う",
+    "固定術と同等の長期装具固定が必須で歩行は禁止",
+    "前方アプローチのため気道閉塞に注意する",
+    "C5麻痺の早期発見が中心課題"
+  ],
+  correct:0,
+  exp:[
+    "正答。椎間板を摘出するLOVE法では再ヘルニアが起こりうるため、屈曲・回旋・重量物を避ける動作指導と、下肢神経根症状（しびれ・筋力）の改善および再増悪のモニタリングが重要。",
+    "除圧（非固定）術であり長期固定・歩行禁止は不適切。早期離床が原則。",
+    "腰椎後方手術であり前方アプローチの気道閉塞は無関係。",
+    "C5麻痺は頸椎後方除圧の合併症で腰椎LOVE法とは無関係。"
+  ]
+},
+
+/* 椎弓切除術（腰椎）特有 */
+{
+  phase:4, region:"lumbar", surgeries:["LAMI"], diseases:"all", levels:["中級"],
+  stem:"腰椎椎弓切除術（除圧術）後の理解として最も適切なのはどれか。",
+  opts:[
+    "後方要素（椎弓・棘突起・靭帯）の切除範囲によっては術後の分節不安定性が問題となりうるため、体幹安定化と屈曲・回旋制限を意識し、神経性間欠跛行の改善を評価する",
+    "椎体間固定を併用しているため骨癒合まで完全安静が必要",
+    "前方アプローチのため反回神経麻痺に注意する",
+    "側方アプローチのためpsoas signに注意する"
+  ],
+  correct:0,
+  exp:[
+    "正答。椎弓切除は除圧術で、切除範囲によっては後方支持要素の減少から分節不安定性が生じうる。体幹深部筋の安定化と過度な屈曲・回旋制限、間欠跛行の改善評価が重要。",
+    "椎弓切除（単独除圧）は固定術ではないため、骨癒合目的の完全安静は前提が誤り。",
+    "後方除圧であり前方アプローチの反回神経麻痺は無関係。",
+    "後方除圧であり側方経路のpsoas signは該当しない。"
+  ]
+},
+
+/* 頸椎後方固定術 特有 */
+{
+  phase:4, region:"cervical", surgeries:["PCF"], diseases:"all", levels:["中級","上級"],
+  stem:"頸椎後方固定術後に特有の留意点として最も適切なのはどれか。",
+  opts:[
+    "後方除圧・固定に伴うC5麻痺の早期発見（三角筋・上腕二頭筋MMT）と、後頸部伸筋群への侵襲・軸性疼痛（axial pain）への配慮、固定隣接椎間への注意",
+    "反回神経麻痺による嗄声が最大のリスク",
+    "大腿前面のしびれ（psoas sign）",
+    "アキレス腱反射低下"
+  ],
+  correct:0,
+  exp:[
+    "正答。後方アプローチでは後頸部伸筋群への侵襲による軸性疼痛や、後方除圧に伴うC5麻痺が問題となりうる。三角筋・上腕二頭筋の経時評価と頸部周囲筋への配慮、隣接椎間への注意が重要。",
+    "嗄声（反回神経）は前方アプローチの合併症で後方固定術特有ではない。",
+    "psoas sign・大腿前面症状は腰椎側方経路の所見。",
+    "アキレス腱反射（S1）は頸椎後方固定術特有の所見ではない。"
+  ]
+},
+
+/* ============ 追加：腰椎 共通（全術式）問題（バックフィル用・各フェーズ） ============ */
+{
+  phase:1, region:"lumbar", surgeries:"all", diseases:"all", levels:["初級","中級"],
+  stem:"腰椎手術の術前理学療法評価として、術後経過の比較基準（ベースライン）を取る目的で最も重要なのはどれか。",
+  opts:[
+    "両下肢のMMT・感覚・反射、歩行状態・歩行距離、疼痛とADLを術前に記録しておく",
+    "上肢の巧緻性のみ評価する",
+    "評価は術後に初めて行えばよい",
+    "顔面神経機能を評価する"
+  ],
+  correct:0,
+  exp:[
+    "正答。術前の下肢筋力・感覚・反射・歩行・疼痛・ADLを記録しておくことで、術後の改善や悪化（合併症）を客観的に判断できる。ベースライン評価は術後リスク管理の土台。",
+    "上肢巧緻性は頸髄症の評価で、腰椎術前の中心的項目ではない。",
+    "術前ベースラインがないと術後変化を評価できず、術前評価は必須。",
+    "顔面神経は腰椎手術と無関係。"
+  ]
+},
+{
+  phase:1, region:"lumbar", surgeries:"all", diseases:"all", levels:["中級","上級"],
+  stem:"腰椎手術の術前に確認すべきレッドフラッグ／緊急性の高い所見はどれか。",
+  opts:[
+    "会陰部のしびれ・膀胱直腸障害（馬尾症候群）や急速進行する下肢麻痺",
+    "軽度の慢性腰痛のみ",
+    "握力の左右差",
+    "嗄声の有無"
+  ],
+  correct:0,
+  exp:[
+    "正答。会陰部感覚障害・膀胱直腸障害・急速進行する麻痺は馬尾症候群を示唆し緊急手術の適応となりうる。術前後を通じて必ず確認すべきレッドフラッグ。",
+    "慢性腰痛のみは緊急性が低く、レッドフラッグではない。",
+    "握力左右差は頸髄・上肢の評価項目で腰椎緊急所見ではない。",
+    "嗄声は頸椎前方手術後の所見で術前腰椎の緊急所見ではない。"
+  ]
+},
+{
+  phase:2, region:"lumbar", surgeries:"all", diseases:"all", levels:["初級","中級"],
+  stem:"腰椎術後1日目の離床開始前に確認すべき項目として最も適切な組合せはどれか。",
+  opts:[
+    "バイタル（血圧・脈拍・SpO2・体温）、ドレーン排液量と性状、下肢の運動・感覚、疼痛、安静度の指示",
+    "握力と頸部可動域のみ",
+    "視力検査",
+    "確認は不要で即歩行する"
+  ],
+  correct:0,
+  exp:[
+    "正答。離床前にバイタル、ドレーン、神経学的所見（運動・感覚）、疼痛、医師の安静度指示を確認することで、起立性低血圧・出血・麻痺進行などのリスクを判断できる。",
+    "握力・頸部可動域は腰椎離床判断の中心ではない。",
+    "視力検査は離床可否判断と直接関係しない。",
+    "確認なしの離床は転倒・合併症見逃しにつながり危険。"
+  ]
+},
+{
+  phase:2, region:"lumbar", surgeries:"all", diseases:"all", levels:["中級","上級"],
+  stem:"腰椎術後の創部ドレーン管理について適切なのはどれか。",
+  opts:[
+    "排液量・性状（血性・淡血性・透明）を経時的に観察し、急増や性状変化・離床に伴う変化を医師に報告する。離床時はチューブの牽引・抜去に注意する",
+    "排液は見なくてよい",
+    "離床のため自己判断でドレーンを抜去する",
+    "排液が透明になれば必ず正常である"
+  ],
+  correct:0,
+  exp:[
+    "正答。排液量・性状の経時観察は出血や髄液漏の早期発見に重要。離床時はチューブの引っ張り・自己抜去・接続外れに注意する。異常時は医師へ報告。",
+    "ドレーン観察は合併症の早期発見に不可欠で、見なくてよいは誤り。",
+    "ドレーン抜去は医師の指示・管理下で行うもので自己判断は不適切。",
+    "透明化はむしろ髄液漏を疑う所見であり、必ず正常とは言えない。"
+  ]
+},
+{
+  phase:3, region:"lumbar", surgeries:"all", diseases:"all", levels:["初級","中級"],
+  stem:"腰椎術後の階段昇降・移乗動作の指導として、腰椎への負担を避ける観点で適切なのはどれか。",
+  opts:[
+    "体幹を中間位に保ち、手すりを使用しながら一段ずつ昇降。移乗は回旋を避け小刻みに足を踏み替える",
+    "手すりを使わず体幹をひねって素早く方向転換する",
+    "階段は一段飛ばしで昇る",
+    "前屈位を保ちながら昇降する"
+  ],
+  correct:0,
+  exp:[
+    "正答。体幹中間位の保持・手すり使用・一段ずつの昇降と、回旋を避けた足踏み替えによる方向転換は、腰椎の屈曲・回旋・剪断ストレスと転倒を最小化する。",
+    "体幹回旋を伴う素早い方向転換は固定・除圧部に負担をかけ転倒リスクも高い。",
+    "一段飛ばしは支持性・バランスの点で術後早期には不適切。",
+    "前屈位保持は腰椎屈曲ストレスを増し不適切。"
+  ]
+},
+{
+  phase:3, region:"lumbar", surgeries:"all", diseases:"all", levels:["中級"],
+  stem:"腰椎術後、靴下を履く・足趾の爪を切るなどの動作指導で代償法として適切なのはどれか。",
+  opts:[
+    "股関節を外旋・屈曲して下肢を引き寄せる、またはソックスエイド等の自助具を使い、腰椎の深い屈曲・回旋を避ける",
+    "立位で膝を伸ばし腰を深く曲げて履く",
+    "座位で体幹を強く回旋させて履く",
+    "反動をつけて一気に前屈する"
+  ],
+  correct:0,
+  exp:[
+    "正答。股関節の外旋・屈曲で下肢を引き寄せる、または自助具（ソックスエイド・リーチャー）を用いることで腰椎の深い屈曲・回旋を避けられる。退院指導で実用的。",
+    "膝伸展位での深い前屈は腰椎屈曲を最大化し不適切。",
+    "体幹の強い回旋は固定・除圧部に回旋ストレスをかけ避けるべき。",
+    "反動的前屈は制御不能な屈曲負荷で危険。"
+  ]
+},
+{
+  phase:4, region:"lumbar", surgeries:"all", diseases:"all", levels:["中級","上級"],
+  stem:"腰椎固定術後の患者で、術後数日経過後に発熱・創部の発赤と熱感・拍動痛・混濁した排液を認める。最も疑うべき病態はどれか。",
+  opts:[
+    "術後創部感染（手術部位感染）",
+    "髄液漏",
+    "起立性低血圧",
+    "C5麻痺"
+  ],
+  correct:0,
+  exp:[
+    "正答。発熱・創部の発赤・熱感・拍動痛・混濁排液は手術部位感染を示唆する。早期発見のため創部とバイタルの観察が重要で、医師へ報告し検査・治療につなげる。",
+    "髄液漏は透明〜淡血性の排液と起立性頭痛が特徴で、発赤・混濁排液は感染を示唆する。",
+    "起立性低血圧は体位性のめまい・血圧低下で発熱・創部所見とは無関係。",
+    "C5麻痺は頸椎後方除圧後の上肢麻痺で、腰椎創部感染とは異なる。"
+  ]
+},
+
+/* ============ 追加：頸椎 共通（全術式）問題（バックフィル用・各フェーズ） ============ */
+{
+  phase:1, region:"cervical", surgeries:"all", diseases:"all", levels:["初級","中級"],
+  stem:"頸椎手術の術前評価で、術後の機能変化を追うためのベースラインとして最も重要なのはどれか。",
+  opts:[
+    "四肢のMMT・感覚、巧緻運動（10秒テスト等）、腱反射・病的反射、歩行とバランス、JOAスコア相当のADLを記録する",
+    "下肢の周径のみ測定する",
+    "評価は退院時に初めて行う",
+    "腰椎前弯角のみ測定する"
+  ],
+  correct:0,
+  exp:[
+    "正答。頸髄症では四肢筋力・感覚・巧緻性・反射・歩行/バランス・ADLが障害されうるため、これらを術前に記録し術後の改善・悪化（C5麻痺など）の判断基準とする。",
+    "下肢周径のみでは脊髄機能の変化を評価できない。",
+    "術前ベースラインがないと術後変化を判断できず、退院時のみの評価は不適切。",
+    "腰椎前弯角は腰椎手術の項目で頸椎機能評価の中心ではない。"
+  ]
+},
+{
+  phase:1, region:"cervical", surgeries:"all", diseases:"all", levels:["中級","上級"],
+  stem:"頸髄症の術後リハ計画で、深部感覚障害が強い症例に対する見通しとして適切なのはどれか。",
+  opts:[
+    "視覚代償と環境調整を活用しつつ、閉眼バランス低下を前提に転倒予防を徹底し段階的に歩行・ADLを拡大する",
+    "深部感覚は除圧で即時正常化するため対策不要",
+    "バランス練習は危険なので一切行わない",
+    "感覚障害は歩行と無関係なので評価しない"
+  ],
+  correct:0,
+  exp:[
+    "正答。深部感覚障害は固有感覚性のバランス低下を招くため、視覚代償・手すり等の環境調整を活用し、閉眼で増悪する不安定性を前提に転倒予防しながら段階的に練習する。",
+    "深部感覚障害は除圧後も残存・緩徐改善が多く、即時正常化を前提とするのは誤り。",
+    "リスク管理下でのバランス練習は機能改善に必要で、一切行わないのは不適切。",
+    "深部感覚はバランス・歩行に直結するため評価は必須。"
+  ]
+},
+{
+  phase:2, region:"cervical", surgeries:"all", diseases:"all", levels:["初級","中級"],
+  stem:"頸椎術後1日目の離床開始前に確認すべき項目として最も適切なのはどれか。",
+  opts:[
+    "バイタル、四肢の運動・感覚（特に上肢の新規筋力低下）、呼吸・嗄声・嚥下の様子、頸部腫脹とドレーン、装具（カラー）の指示と安静度",
+    "腰椎前弯角のみ",
+    "足趾の爪の状態のみ",
+    "確認せず即歩行する"
+  ],
+  correct:0,
+  exp:[
+    "正答。頸椎術後は四肢麻痺の進行・気道閉塞・嚥下障害・血腫など重篤な合併症があるため、神経学的所見・呼吸/嚥下/発声・頸部腫脹・カラー指示・安静度を離床前に確認する。",
+    "腰椎前弯角は頸椎離床判断の項目ではない。",
+    "足趾の爪は離床可否の判断に直結しない。",
+    "確認なしの離床は重篤な合併症を見逃すため危険。"
+  ]
+},
+{
+  phase:2, region:"cervical", surgeries:"all", diseases:"all", levels:["中級","上級"],
+  stem:"頸椎術後の離床時、起立性低血圧と頸髄症由来のバランス障害が併存しうる症例の安全な離床手順として適切なのはどれか。",
+  opts:[
+    "ヘッドアップ→端座位→立位と段階的に進め、各段階でバイタルと症状・支持性を確認。十分な介助・見守りと環境整備のもとで歩行へ移行する",
+    "一気に立位・歩行へ進める",
+    "症状があっても予定通り歩かせる",
+    "離床は危険なので退院まで行わない"
+  ],
+  correct:0,
+  exp:[
+    "正答。起立性低血圧とバランス障害が重なると転倒リスクが高い。段階的な体位変換と各段階での再評価、十分な介助・見守り・環境整備で安全に離床を進める。",
+    "一気の立位・歩行は失神・転倒の危険が高い。",
+    "症状を無視した歩行は患者安全に反する。",
+    "全身状態が許せば早期離床が原則で、退院まで臥床は廃用・合併症を招く。"
+  ]
+},
+{
+  phase:3, region:"cervical", surgeries:"all", diseases:"all", levels:["初級","中級"],
+  stem:"頸椎術後のADL拡大期、頸部負担を避ける生活動作指導として適切なのはどれか。",
+  opts:[
+    "高い棚の物を取る際の頸部過伸展・回旋を避け、台を使う等で目線を下げる工夫をし、装具着用期間の指示を守る",
+    "頸部を大きく後屈して上を見上げる練習を推奨する",
+    "重い物を頭上に持ち上げる練習を優先する",
+    "装具は自己判断で早期に外す"
+  ],
+  correct:0,
+  exp:[
+    "正答。頸部の過伸展・回旋は固定・除圧部や脊髄に負担をかけるため、台や配置の工夫で頸部負担を減らし、装具着用期間の指示を守ることが安全なADL拡大につながる。",
+    "頸部の大きな後屈は固定部・脊髄に不利で推奨されない。",
+    "頭上への重量物挙上は術後早期には過負荷で不適切。",
+    "装具は指示された期間の着用が必要で、自己判断の早期除去は不適切。"
+  ]
+},
+{
+  phase:4, region:"cervical", surgeries:"all", diseases:"all", levels:["中級","上級"],
+  stem:"頸椎術後に出現しうるC5麻痺について、術式を問わず共通して正しい理解はどれか。",
+  opts:[
+    "後方除圧で比較的多いが前方術後にも生じうる。三角筋・上腕二頭筋の筋力低下（肩外転・肘屈曲低下）として現れ、術後数日〜1週前後に発症することがあり、経時的なMMT評価で早期発見する",
+    "必ず術直後に出現し永久的に回復しない",
+    "下肢の麻痺として現れる",
+    "嚥下障害として現れる"
+  ],
+  correct:0,
+  exp:[
+    "正答。C5麻痺は後方除圧で比較的多いが前方術後にも生じうる。三角筋・上腕二頭筋の筋力低下（肩外転・肘屈曲低下）が術後数日〜1週前後に出現することがあり、肩外転・肘屈曲MMTの経時評価で早期に捉える。多くは保存的に回復する。",
+    "発症時期は術直後とは限らず遅発性もあり、多くは回復するため『永久的に回復しない』は誤り。",
+    "C5麻痺は上肢（肩・肘）の症状であり下肢麻痺ではない。",
+    "嚥下障害は前方アプローチの咽喉頭への影響で、C5麻痺とは別の病態。"
+  ]
+}
+];
+
+/* =========================================================================
+   状態管理
+   ========================================================================= */
+let state = {
+  screen: "top",
+  level: null,
+  region: null,
+  disease: null,
+  surgery: null,
+  questions: [],
+  current: 0,
+  answers: [],      // {qIndex, chosen, correct(bool)}
+  locked: false
+};
+
+const app = document.getElementById("app");
+const $ = (html) => { const t=document.createElement("template"); t.innerHTML=html.trim(); return t.content.firstChild; };
+
+/* ---------- 出題選択ロジック ---------- */
+function matchRegion(q, region){
+  if (q.region === "all") return true;
+  if (Array.isArray(q.region)) return q.region.includes(region);
+  return q.region === region;
+}
+function matchSurgery(q, surgery){
+  if (q.surgeries === "all") return true;
+  return q.surgeries.includes(surgery);
+}
+function matchDisease(q, disease){
+  if (q.diseases === "all") return true;
+  return q.diseases.includes(disease);
+}
+function matchLevel(q, level){
+  return q.levels.includes(level);
+}
+function shuffle(arr){
+  const a = arr.slice();
+  for (let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; }
+  return a;
+}
+
+/* 各フェーズから指定数を選ぶ。難易度→疾患の優先でフォールバック */
+function pickForPhase(phase, count){
+  const {region, disease, surgery, level} = state;
+  const base = BANK.filter(q => q.phase===phase && matchRegion(q,region) && matchSurgery(q,surgery));
+  // 優先度: 疾患一致+難易度一致 > 疾患一致 > 難易度一致 > 何でも
+  const tierA = base.filter(q => matchDisease(q,disease) && matchLevel(q,level));
+  const tierB = base.filter(q => matchDisease(q,disease));
+  const tierC = base.filter(q => matchLevel(q,level));
+  const result = [];
+  const seen = new Set();
+  for (const tier of [tierA, tierB, tierC, base]) {
+    for (const q of shuffle(tier)) {
+      if (result.length>=count) break;
+      const key = BANK.indexOf(q);
+      if (!seen.has(key)) { seen.add(key); result.push(q); }
+    }
+    if (result.length>=count) break;
+  }
+  return result.slice(0,count);
+}
+
+function buildSession(){
+  const TARGET = 12;
+  // まず各フェーズから3問ずつ。フェーズ2はスコアで重点化（PHASE_WEIGHT）
+  const plan = [ [1,3],[2,3],[3,3],[4,3] ];
+  let qs = [];
+  const used = new Set();
+  for (const [phase,n] of plan){
+    for (const q of pickForPhase(phase, n)){
+      const id = BANK.indexOf(q);
+      if (!used.has(id)){ used.add(id); qs.push(q); }
+    }
+  }
+  // 不足分は領域×術式が一致する残りの問題からバックフィル（難易度・疾患一致を優先）
+  if (qs.length < TARGET){
+    const {region, surgery, disease, level} = state;
+    const pool = BANK.filter(q => matchRegion(q,region) && matchSurgery(q,surgery) && !used.has(BANK.indexOf(q)));
+    const score = (q)=> (matchDisease(q,disease)?2:0) + (matchLevel(q,level)?1:0);
+    pool.sort((a,b)=> score(b)-score(a) || Math.random()-0.5);
+    for (const q of pool){
+      if (qs.length>=TARGET) break;
+      const id = BANK.indexOf(q);
+      if (!used.has(id)){ used.add(id); qs.push(q); }
+    }
+  }
+  // フェーズ順に並べ替えて出題（術前→離床→歩行/ADL→術式特有）
+  qs.sort((a,b)=> a.phase - b.phase);
+  state.questions = qs;
+  state.answers = [];
+  state.current = 0;
+}
+
+/* =========================================================================
+   画面描画
+   ========================================================================= */
+function render(){
+  app.innerHTML = "";
+  if (state.screen==="top") app.appendChild(renderTop());
+  else if (state.screen==="quiz") app.appendChild(renderQuiz());
+  else if (state.screen==="result") app.appendChild(renderResult());
+  else if (state.screen==="review") app.appendChild(renderReview());
+  window.scrollTo(0,0);
+}
+
+function header(sub){
+  return `
+  <header class="mb-6">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-xl bg-teal-600 text-white grid place-items-center font-bold shadow">脊</div>
+      <div>
+        <h1 class="text-xl font-bold text-slate-800">脊椎術後リハ 臨床シミュレーション</h1>
+        <p class="text-xs text-slate-500">${sub||"新人・若手PTのための臨床推論トレーニング"}</p>
+      </div>
+    </div>
+  </header>`;
+}
+
+/* ---------- トップ画面 ---------- */
+function renderTop(){
+  const wrap = $(`<div class="fade-in"></div>`);
+  wrap.innerHTML = header() + `
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-6">
+
+    <div>
+      <label class="block text-sm font-semibold text-slate-700 mb-2">難易度レベル</label>
+      <div id="lvl" class="grid grid-cols-3 gap-2"></div>
+    </div>
+
+    <div>
+      <label class="block text-sm font-semibold text-slate-700 mb-2">対象部位</label>
+      <div id="reg" class="grid grid-cols-2 gap-2"></div>
+    </div>
+
+    <div id="dis-wrap" class="hidden">
+      <label class="block text-sm font-semibold text-slate-700 mb-2">対象疾患</label>
+      <div id="dis" class="grid grid-cols-1 sm:grid-cols-3 gap-2"></div>
+    </div>
+
+    <div id="sur-wrap" class="hidden">
+      <label class="block text-sm font-semibold text-slate-700 mb-2">術式選択 <span class="text-xs font-normal text-slate-400">（疾患に応じて臨床的に妥当な術式を表示）</span></label>
+      <div id="sur" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+    </div>
+
+    <div class="pt-2 border-t border-slate-100">
+      <button id="start" disabled
+        class="w-full py-3 rounded-xl bg-teal-600 text-white font-semibold shadow disabled:bg-slate-300 disabled:cursor-not-allowed hover:bg-teal-700 transition">
+        シミュレーション開始（全12問）
+      </button>
+      <p id="start-hint" class="text-xs text-slate-400 mt-2 text-center">難易度・部位・疾患・術式をすべて選択してください</p>
+    </div>
+  </div>
+
+  <div class="mt-4 text-xs text-slate-400 leading-relaxed bg-slate-100 rounded-xl p-3">
+    フェーズ1：術前予測 ➔ フェーズ2：離床期リスク管理（重点） ➔ フェーズ3：歩行・ADL期 ➔ フェーズ4：術式特有トラブル。<br>
+    解説は解剖学・病態生理に基づく一般的知見であり、特定論文の引用ではありません。数値基準・運用は必ず各施設のプロトコルに従ってください。
+  </div>`;
+
+  // 難易度
+  const lvl = wrap.querySelector("#lvl");
+  LEVELS.forEach(l=>{
+    const b=$(`<button class="py-2 rounded-xl border text-sm font-medium transition">${l}</button>`);
+    const paint=()=>{ b.className = "py-2 rounded-xl border text-sm font-medium transition " + (state.level===l ? "bg-teal-600 text-white border-teal-600" : "bg-white text-slate-700 border-slate-300 hover:border-teal-400"); };
+    b.onclick=()=>{ state.level=l; refreshTop(wrap); };
+    lvl.appendChild(b); paint();
+  });
+
+  // 部位
+  const reg = wrap.querySelector("#reg");
+  Object.entries(REGIONS).forEach(([k,name])=>{
+    const b=$(`<button class="py-2 rounded-xl border text-sm font-medium transition">${name}</button>`);
+    b.onclick=()=>{ state.region=k; state.disease=null; state.surgery=null; refreshTop(wrap); };
+    reg.appendChild(b);
+  });
+
+  refreshTop(wrap);
+  wrap.querySelector("#start").onclick=()=>{
+    buildSession();
+    state.screen="quiz";
+    render();
+  };
+  return wrap;
+}
+
+function refreshTop(wrap){
+  // 難易度ボタン色
+  wrap.querySelectorAll("#lvl button").forEach((b,i)=>{
+    b.className = "py-2 rounded-xl border text-sm font-medium transition " + (state.level===LEVELS[i] ? "bg-teal-600 text-white border-teal-600" : "bg-white text-slate-700 border-slate-300 hover:border-teal-400");
+  });
+  // 部位ボタン色
+  const regKeys=Object.keys(REGIONS);
+  wrap.querySelectorAll("#reg button").forEach((b,i)=>{
+    b.className = "py-2 rounded-xl border text-sm font-medium transition " + (state.region===regKeys[i] ? "bg-teal-600 text-white border-teal-600" : "bg-white text-slate-700 border-slate-300 hover:border-teal-400");
+  });
+
+  // 疾患
+  const disWrap = wrap.querySelector("#dis-wrap");
+  const dis = wrap.querySelector("#dis");
+  if (state.region){
+    disWrap.classList.remove("hidden");
+    dis.innerHTML="";
+    DISEASES[state.region].forEach(d=>{
+      const b=$(`<button class="py-2 px-2 rounded-xl border text-sm font-medium transition text-left">${d.name}</button>`);
+      b.className += " " + (state.disease===d.id ? "bg-teal-600 text-white border-teal-600" : "bg-white text-slate-700 border-slate-300 hover:border-teal-400");
+      b.onclick=()=>{ state.disease=d.id; state.surgery=null; refreshTop(wrap); };
+      dis.appendChild(b);
+    });
+  } else { disWrap.classList.add("hidden"); }
+
+  // 術式
+  const surWrap = wrap.querySelector("#sur-wrap");
+  const sur = wrap.querySelector("#sur");
+  if (state.disease){
+    surWrap.classList.remove("hidden");
+    sur.innerHTML="";
+    DISEASE_SURGERY[state.disease].forEach(sid=>{
+      const s=SURGERIES[sid];
+      const b=$(`<button class="py-2 px-3 rounded-xl border text-sm font-medium transition text-left">${s.name}</button>`);
+      b.className += " " + (state.surgery===sid ? "bg-teal-600 text-white border-teal-600" : "bg-white text-slate-700 border-slate-300 hover:border-teal-400");
+      b.onclick=()=>{ state.surgery=sid; refreshTop(wrap); };
+      sur.appendChild(b);
+    });
+  } else { surWrap.classList.add("hidden"); }
+
+  // 開始ボタン
+  const ready = state.level && state.region && state.disease && state.surgery;
+  const start = wrap.querySelector("#start");
+  start.disabled = !ready;
+  wrap.querySelector("#start-hint").textContent = ready
+    ? `${REGIONS[state.region]}／${diseaseName(state.disease)}／${SURGERIES[state.surgery].name}／${state.level}`
+    : "難易度・部位・疾患・術式をすべて選択してください";
+}
+
+function diseaseName(id){
+  for (const r of Object.keys(DISEASES)) for (const d of DISEASES[r]) if (d.id===id) return d.name;
+  return id;
+}
+
+/* ---------- 進捗バー ---------- */
+function progressBar(activePhase){
+  const segs = PHASES.map(p=>{
+    const done = p.key < activePhase;
+    const active = p.key === activePhase;
+    const cls = active ? "bg-teal-600 text-white" : done ? "bg-teal-200 text-teal-800" : "bg-slate-200 text-slate-500";
+    return `<div class="flex-1 text-center">
+      <div class="h-2 rounded-full ${active?'bg-teal-600':done?'bg-teal-300':'bg-slate-200'} mb-1"></div>
+      <span class="text-[10px] sm:text-xs ${active?'text-teal-700 font-semibold':'text-slate-400'}">${p.label}</span>
+    </div>`;
+  }).join('<div class="w-2"></div>');
+  return `<div class="flex items-end gap-1 mb-4">${segs}</div>`;
+}
+
+/* ---------- クイズ画面 ---------- */
+function renderQuiz(){
+  const q = state.questions[state.current];
+  const wrap = $(`<div class="fade-in"></div>`);
+  const phaseInfo = PHASES.find(p=>p.key===q.phase);
+
+  wrap.innerHTML = header(`${SURGERIES[state.surgery].name}／${state.level}`) +
+    progressBar(q.phase) + `
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+      <div class="flex items-center justify-between mb-3">
+        <span class="text-xs font-semibold px-2 py-1 rounded-full bg-teal-50 text-teal-700">${phaseInfo.full}</span>
+        <span class="text-xs text-slate-400">第 ${state.current+1} / ${state.questions.length} 問</span>
+      </div>
+      <p class="text-slate-800 leading-relaxed mb-4 whitespace-pre-line">${q.stem}</p>
+      <div id="opts" class="space-y-2"></div>
+      <div id="fb" class="mt-4"></div>
+    </div>`;
+
+  const opts = wrap.querySelector("#opts");
+  q.opts.forEach((o,i)=>{
+    const b=$(`<button class="opt-btn w-full text-left px-4 py-3 rounded-xl border border-slate-300 bg-white hover:border-teal-400 transition text-sm leading-relaxed"></button>`);
+    b.innerHTML = `<span class="inline-block w-6 h-6 mr-2 rounded-full bg-slate-100 text-slate-600 text-center text-xs leading-6 font-bold">${"ABCD"[i]}</span>${o}`;
+    b.onclick=()=> answer(i, wrap);
+    opts.appendChild(b);
+  });
+
+  return wrap;
+}
+
+function answer(chosen, wrap){
+  if (state.locked) return;
+  state.locked = true;
+  const q = state.questions[state.current];
+  const isCorrect = chosen === q.correct;
+  state.answers.push({ qIndex: state.current, chosen, correct: isCorrect });
+
+  const optBtns = wrap.querySelectorAll(".opt-btn");
+  optBtns.forEach((b,i)=>{
+    b.disabled = true;
+    if (i===q.correct){
+      b.className = "opt-btn w-full text-left px-4 py-3 rounded-xl border-2 border-emerald-500 bg-emerald-50 text-sm leading-relaxed";
+    } else if (i===chosen){
+      b.className = "opt-btn w-full text-left px-4 py-3 rounded-xl border-2 border-rose-400 bg-rose-50 text-sm leading-relaxed";
+    } else {
+      b.className = "opt-btn w-full text-left px-4 py-3 rounded-xl border border-slate-200 bg-white text-slate-400 text-sm leading-relaxed";
+    }
+  });
+
+  const fb = wrap.querySelector("#fb");
+  const expsHtml = q.opts.map((o,i)=>{
+    const tag = i===q.correct ? `<span class="text-emerald-600 font-bold">正解 ${"ABCD"[i]}</span>` : `<span class="text-slate-400 font-bold">${"ABCD"[i]}</span>`;
+    const hi = (i===chosen && i!==q.correct) ? "bg-rose-50 border-rose-200" : (i===q.correct ? "bg-emerald-50 border-emerald-200" : "bg-slate-50 border-slate-200");
+    return `<div class="rounded-lg border ${hi} p-2 text-xs leading-relaxed text-slate-600">${tag}：${q.exp[i]}</div>`;
+  }).join("");
+
+  fb.innerHTML = `
+    <div class="rounded-xl p-4 ${isCorrect?'bg-emerald-50 border border-emerald-200':'bg-rose-50 border border-rose-200'} mb-3">
+      <p class="font-bold ${isCorrect?'text-emerald-700':'text-rose-700'}">${isCorrect?'正解':'不正解'}</p>
+      <p class="text-sm text-slate-700 mt-1">${isCorrect?'根拠を確認して次へ進みましょう。':'下記の解説で病態生理・解剖学的な理由を確認しましょう。'}</p>
+    </div>
+    <div class="space-y-1">${expsHtml}</div>
+    <button id="next" class="mt-4 w-full py-3 rounded-xl bg-teal-600 text-white font-semibold shadow hover:bg-teal-700 transition">
+      ${state.current < state.questions.length-1 ? '次の問題へ' : '結果を見る'}
+    </button>`;
+
+  fb.querySelector("#next").onclick=()=>{
+    state.locked=false;
+    if (state.current < state.questions.length-1){ state.current++; render(); }
+    else { state.screen="result"; render(); }
+  };
+  fb.scrollIntoView({behavior:"smooth", block:"nearest"});
+}
+
+/* ---------- スコア計算（重み付け） ---------- */
+function computeScore(){
+  let earned=0, total=0;
+  const byPhase = {1:{c:0,n:0},2:{c:0,n:0},3:{c:0,n:0},4:{c:0,n:0}};
+  state.answers.forEach(a=>{
+    const q = state.questions[a.qIndex];
+    const w = PHASE_WEIGHT[q.phase];
+    total += w;
+    byPhase[q.phase].n++;
+    if (a.correct){ earned += w; byPhase[q.phase].c++; }
+  });
+  const pct = total>0 ? Math.round(earned/total*100) : 0;
+  const rawCorrect = state.answers.filter(a=>a.correct).length;
+  return { pct, earned:Math.round(earned*10)/10, total:Math.round(total*10)/10, rawCorrect, byPhase };
+}
+
+function feedbackComment(s){
+  const p2 = s.byPhase[2];
+  let head, body;
+  if (s.pct>=85){ head="優秀（指導者評価：A）"; body="臨床推論・リスク管理ともに高水準です。離床期の判断も的確で、後輩指導も任せられるレベル。応用症例（上級）にも挑戦してみましょう。"; }
+  else if (s.pct>=65){ head="良好（指導者評価：B）"; body="基本的な臨床推論は身についています。誤答の病態生理を復習し、特にリスク管理の判断根拠を言語化できるようにしましょう。"; }
+  else { head="要復習（指導者評価：C）"; body="知識の定着が不十分です。まず正常な術後経過と禁忌肢位・レッドフラッグを整理し、フェーズ2の離床可否判断を重点的に復習しましょう。"; }
+  let risk="";
+  if (p2.n>0){
+    const ok = p2.c/p2.n;
+    if (ok<0.67) risk="<span class='block mt-2 text-rose-600 font-semibold'>⚠ フェーズ2（離床期リスク管理）の正答率が低めです。起立性低血圧・術後麻痺進行・血腫の判断は患者安全に直結するため、最優先で復習してください。</span>";
+  }
+  return { head, body:body+risk };
+}
+
+/* ---------- 結果画面 ---------- */
+function renderResult(){
+  const s = computeScore();
+  const fb = feedbackComment(s);
+  const wrap = $(`<div class="fade-in"></div>`);
+  const ringColor = s.pct>=85?"text-emerald-500":s.pct>=65?"text-teal-500":"text-rose-500";
+
+  const phaseRows = PHASES.map(p=>{
+    const d=s.byPhase[p.key];
+    const pct = d.n>0?Math.round(d.c/d.n*100):0;
+    const bar = d.n>0?pct:0;
+    return `<div class="flex items-center gap-3 text-sm">
+      <span class="w-28 text-slate-600">${p.label}${p.key===2?' <span class=\"text-[10px] text-teal-600\">重点</span>':''}</span>
+      <div class="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden"><div class="h-full ${pct>=67?'bg-teal-500':'bg-rose-400'}" style="width:${bar}%"></div></div>
+      <span class="w-14 text-right text-slate-500">${d.c}/${d.n}</span>
+    </div>`;
+  }).join("");
+
+  const wrongCount = state.answers.filter(a=>!a.correct).length;
+
+  wrap.innerHTML = header("シミュレーション結果") + `
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+    <div class="flex flex-col items-center mb-6">
+      <div class="relative w-32 h-32 grid place-items-center">
+        <svg viewBox="0 0 36 36" class="w-32 h-32 -rotate-90">
+          <path class="text-slate-100" stroke="currentColor" stroke-width="3.5" fill="none" d="M18 2.5 a 15.5 15.5 0 1 1 0 31 a 15.5 15.5 0 1 1 0 -31"/>
+          <path class="${ringColor}" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" fill="none"
+            stroke-dasharray="${s.pct}, 100" d="M18 2.5 a 15.5 15.5 0 1 1 0 31 a 15.5 15.5 0 1 1 0 -31"/>
+        </svg>
+        <div class="absolute text-center">
+          <div class="text-3xl font-bold text-slate-800">${s.pct}<span class="text-base">点</span></div>
+          <div class="text-[10px] text-slate-400">重み付けスコア</div>
+        </div>
+      </div>
+      <p class="text-xs text-slate-400 mt-2">素点 ${s.rawCorrect}/${state.questions.length}問正解（フェーズ2は2倍, フェーズ4は1.5倍で重み付け）</p>
+    </div>
+
+    <div class="space-y-2 mb-6">
+      <h3 class="text-sm font-semibold text-slate-700 mb-2">フェーズ別 正答率</h3>
+      ${phaseRows}
+    </div>
+
+    <div class="rounded-xl bg-slate-50 border border-slate-200 p-4 mb-5">
+      <h3 class="font-bold text-slate-800 mb-1">指導者からのフィードバック</h3>
+      <p class="text-sm font-semibold text-teal-700 mb-1">${fb.head}</p>
+      <p class="text-sm text-slate-600 leading-relaxed">${fb.body}</p>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <button id="review" class="py-3 rounded-xl bg-amber-500 text-white font-semibold shadow hover:bg-amber-600 transition ${wrongCount===0?'opacity-50 cursor-not-allowed':''}" ${wrongCount===0?'disabled':''}>
+        誤答を復習（${wrongCount}問）
+      </button>
+      <button id="retry" class="py-3 rounded-xl bg-teal-600 text-white font-semibold shadow hover:bg-teal-700 transition">同条件でもう一度</button>
+    </div>
+    <button id="home" class="mt-2 w-full py-2.5 rounded-xl border border-slate-300 text-slate-600 font-medium hover:bg-slate-50 transition">条件を変えて最初から</button>
+  </div>`;
+
+  if (wrongCount>0) wrap.querySelector("#review").onclick=()=>{ state.screen="review"; render(); };
+  wrap.querySelector("#retry").onclick=()=>{ buildSession(); state.screen="quiz"; render(); };
+  wrap.querySelector("#home").onclick=()=>{ state.screen="top"; render(); };
+  return wrap;
+}
+
+/* ---------- 誤答復習画面 ---------- */
+function renderReview(){
+  const wrap = $(`<div class="fade-in"></div>`);
+  const wrongs = state.answers.filter(a=>!a.correct);
+  let cards = wrongs.map(a=>{
+    const q = state.questions[a.qIndex];
+    const phaseInfo = PHASES.find(p=>p.key===q.phase);
+    const exps = q.opts.map((o,i)=>{
+      const isCorrect = i===q.correct, isChosen = i===a.chosen;
+      const tag = isCorrect?`<span class="text-emerald-600 font-bold">正解 ${"ABCD"[i]}</span>`
+                : isChosen?`<span class="text-rose-600 font-bold">あなたの解答 ${"ABCD"[i]}</span>`
+                : `<span class="text-slate-400 font-bold">${"ABCD"[i]}</span>`;
+      const hi = isCorrect?"bg-emerald-50 border-emerald-200":isChosen?"bg-rose-50 border-rose-200":"bg-slate-50 border-slate-200";
+      return `<div class="rounded-lg border ${hi} p-2 text-xs leading-relaxed text-slate-600 mb-1">${tag}：${o}<br><span class="text-slate-500">${q.exp[i]}</span></div>`;
+    }).join("");
+    return `<div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">
+      <span class="text-xs font-semibold px-2 py-1 rounded-full bg-amber-50 text-amber-700">${phaseInfo.full}</span>
+      <p class="text-slate-800 leading-relaxed my-3 whitespace-pre-line">${q.stem}</p>
+      ${exps}
+    </div>`;
+  }).join('<div class="h-3"></div>');
+
+  wrap.innerHTML = header("誤答の復習") + `
+    <div class="mb-4 text-sm text-slate-500">間違えた ${wrongs.length} 問を解説とともに復習します。病態生理・解剖学的な根拠を確認しましょう。</div>
+    ${cards}
+    <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <button id="retry" class="py-3 rounded-xl bg-teal-600 text-white font-semibold shadow hover:bg-teal-700 transition">同条件でもう一度</button>
+      <button id="back" class="py-3 rounded-xl border border-slate-300 text-slate-600 font-medium hover:bg-slate-50 transition">結果に戻る</button>
+    </div>`;
+
+  wrap.querySelector("#retry").onclick=()=>{ buildSession(); state.screen="quiz"; render(); };
+  wrap.querySelector("#back").onclick=()=>{ state.screen="result"; render(); };
+  return wrap;
+}
+
+/* 初期描画 */
+render();
+</script>
+</body>
+</html>
